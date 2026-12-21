@@ -15,13 +15,9 @@ use crate::error::IggyErr;
 
 #[derive(Clone)]
 pub struct IggyProducer {
-    inner: Arc<Mutex<IggyProducerInner>>,
-    anchor: Option<StreamKey>,
-}
-
-struct IggyProducerInner {
-    client: Arc<iggy::prelude::IggyClient>,
+    client: Arc<Mutex<Arc<iggy::prelude::IggyClient>>>,
     stream_name: String,
+    anchor: Option<StreamKey>,
 }
 
 impl std::fmt::Debug for IggyProducer {
@@ -43,10 +39,8 @@ impl std::fmt::Debug for SendFuture {
 impl IggyProducer {
     pub(crate) fn new(client: Arc<iggy::prelude::IggyClient>, stream_name: String) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(IggyProducerInner {
-                client,
-                stream_name,
-            })),
+            client: Arc::new(Mutex::new(client)),
+            stream_name,
             anchor: None,
         }
     }
@@ -71,23 +65,20 @@ impl Producer for IggyProducer {
         payload: S,
     ) -> StreamResult<Self::SendFuture, IggyErr> {
         let bytes = payload.into_bytes();
-        let inner = self.inner.clone();
-        let inner_stream_name = stream.map_or_else(
-            || inner.blocking_lock().stream_name.clone(),
-            |s| s.name().to_owned(),
-        );
+        let client = self.client.clone();
+        let stream_name = stream.map_or_else(|| self.stream_name.clone(), |s| s.name().to_owned());
 
         let topic = Arc::new(topic.clone());
 
         Ok(SendFuture {
             inner: Box::pin(async move {
-                let inner = inner.lock().await;
+                let client = client.lock().await;
 
                 let topic_id: iggy::prelude::Identifier = topic
                     .name()
                     .try_into()
                     .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
-                let stream_id: iggy::prelude::Identifier = inner_stream_name
+                let stream_id: iggy::prelude::Identifier = stream_name
                     .as_str()
                     .try_into()
                     .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
@@ -98,7 +89,7 @@ impl Producer for IggyProducer {
                     .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
 
                 MessageClient::send_messages(
-                    &*inner.client,
+                    &**client,
                     &stream_id,
                     &topic_id,
                     &iggy::prelude::Partitioning::balanced(),
@@ -108,7 +99,7 @@ impl Producer for IggyProducer {
                 .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
 
                 let header = MessageHeader::new(
-                    StreamKey::from_str(&inner_stream_name).map_err(StreamErr::StreamKeyErr)?,
+                    StreamKey::from_str(&stream_name).map_err(StreamErr::StreamKeyErr)?,
                     ShardId::new(0),
                     SeqNo::default(),
                     Timestamp::now_utc(),

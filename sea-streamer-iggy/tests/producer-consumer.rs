@@ -37,6 +37,10 @@ async fn main() -> anyhow::Result<()> {
             .send_to_topic(Some(&stream), &topic, message)?
             .await?;
     }
+    // Without a stream name, these go to the stream of the producer options
+    producer.send_to(&topic, "message-5")?.await?;
+    producer.anchor(topic)?;
+    producer.send("message-6")?.await?;
     producer.flush().await?;
 
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -57,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut received = Vec::new();
     let mut stream = consumer.stream();
-    for _ in 0..5 {
+    for _ in 0..7 {
         let msg = tokio::time::timeout(std::time::Duration::from_secs(10), stream.next())
             .await?
             .expect("stream should yield a message")
@@ -73,7 +77,9 @@ async fn main() -> anyhow::Result<()> {
             "message-1",
             "message-2",
             "message-3",
-            "message-4"
+            "message-4",
+            "message-5",
+            "message-6"
         ]
     );
     println!("Produce and consume ... ok");
