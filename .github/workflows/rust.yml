@@ -126,8 +126,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pinned: `latest` moved to 0.10.0 on 2026-11-07 and the test hangs against it
-        iggy_version: ['0.8.0']
+        # Pinned: the server has to match the `iggy` crate, or the test hangs
+        iggy_version: ['0.10.0']
         runtime: [tokio]
     services:
       iggy:
@@ -139,7 +139,8 @@ jobs:
           IGGY_ROOT_PASSWORD: iggy
           IGGY_TCP_ENABLED: 'true'
           IGGY_TCP_ADDRESS: 0.0.0.0:8090
-          IGGY_SYSTEM_SHARDING_CPU_ALLOCATION: '1'
+          IGGY_SHARDING_CPU_ALLOCATION: '1'
+          IGGY_NODE_ADVERTISED_ADDRESS: 127.0.0.1
         options: >-
           --cap-add SYS_NICE
           --security-opt seccomp=unconfined
