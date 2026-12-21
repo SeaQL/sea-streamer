@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use iggy::prelude::{
-    Client, CompressionAlgorithm, IggyExpiry, MaxTopicSize, MessageClient, StreamClient,
-    TopicClient,
+    Client, CommitPolicy, MessageClient, PollOptions, StreamClient, StreamCreateOptions,
+    TopicClient, TopicCreateOptions,
 };
 use sea_streamer_types::{StreamErr, StreamKey, StreamResult, Streamer, StreamerUri};
 
@@ -89,9 +89,13 @@ impl Streamer for IggyStreamer {
                 .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?
                 .is_none();
             if missing {
-                StreamClient::create_stream(client, stream_name.as_str())
-                    .await
-                    .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
+                StreamClient::create_stream(
+                    client,
+                    stream_name.as_str(),
+                    &StreamCreateOptions::default(),
+                )
+                .await
+                .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
             }
         }
 
@@ -112,19 +116,15 @@ impl Streamer for IggyStreamer {
                 .is_none();
 
             if missing {
-                let replication = options
-                    .topic_replication_factor()
-                    .map(|v| (v.min(u8::MAX as u32)) as u8);
-
                 TopicClient::create_topic(
                     client,
                     &stream_id,
                     topic_name.as_str(),
-                    options.partitions_count(),
-                    CompressionAlgorithm::None,
-                    replication,
-                    IggyExpiry::ServerDefault,
-                    MaxTopicSize::ServerDefault,
+                    &TopicCreateOptions {
+                        partitions_count: Some(options.partitions_count()),
+                        replication_factor: options.topic_replication_factor(),
+                        ..Default::default()
+                    },
                 )
                 .await
                 .map_err(|e| StreamErr::Backend(IggyErr::Client(e)))?;
@@ -158,18 +158,23 @@ impl Streamer for IggyStreamer {
 
         let (sender, receiver) = flume::bounded(1024);
         let client = self.client.clone();
-        let batch_size = options.batch_size();
         let polling_interval_ms = options.polling_interval_ms();
-        let auto_commit = match options.auto_commit() {
-            IggyAutoCommit::AfterPolling | IggyAutoCommit::IntervalOrAfterPolling(_) => true,
-            IggyAutoCommit::Disabled | IggyAutoCommit::Interval(_) => false,
+        let commit = match options.auto_commit() {
+            IggyAutoCommit::AfterPolling | IggyAutoCommit::IntervalOrAfterPolling(_) => {
+                CommitPolicy::OnRead
+            }
+            IggyAutoCommit::Disabled | IggyAutoCommit::Interval(_) => CommitPolicy::Manual,
+        };
+        let poll_options = PollOptions {
+            count: options.batch_size(),
+            commit,
+            ..Default::default()
         };
         let polling_strategy = match options.polling_strategy() {
             IggyPollingStrategy::Offset(v) => iggy::prelude::PollingStrategy::offset(*v),
-            IggyPollingStrategy::Timestamp(v) => iggy::prelude::PollingStrategy {
-                kind: iggy::prelude::PollingKind::Timestamp,
-                value: *v,
-            },
+            IggyPollingStrategy::Timestamp(v) => {
+                iggy::prelude::PollingStrategy::timestamp((*v).into())
+            }
             IggyPollingStrategy::First => iggy::prelude::PollingStrategy::first(),
             IggyPollingStrategy::Last => iggy::prelude::PollingStrategy::last(),
             IggyPollingStrategy::Next => iggy::prelude::PollingStrategy::next(),
@@ -217,11 +222,10 @@ impl Streamer for IggyStreamer {
                     &*client,
                     &stream_id,
                     &topic_id,
-                    None,
+                    0,
                     &consumer,
                     &polling_strategy,
-                    batch_size,
-                    auto_commit,
+                    poll_options,
                 )
                 .await;
 

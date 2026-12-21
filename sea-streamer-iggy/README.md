@@ -15,8 +15,9 @@ docker run -d -p 8090:8090 \
 -e IGGY_ROOT_PASSWORD=iggy \
 -e IGGY_TCP_ENABLED=true \
 -e IGGY_TCP_ADDRESS=0.0.0.0:8090 \
--e IGGY_SYSTEM_SHARDING_CPU_ALLOCATION=1 \
-apache/iggy:latest
+-e IGGY_SHARDING_CPU_ALLOCATION=1 \
+-e IGGY_NODE_ADVERTISED_ADDRESS=127.0.0.1 \
+apache/iggy:0.10.0
 ```
 
 Then, you can run the tests by running the following command:
